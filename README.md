@@ -22,8 +22,14 @@ decision that needs a person.
 - **Office** — the floor, the company, the agent, the open jobs as chips, and a
   working conversation. Pick a job and the agent answers it in character and
   ends with a decision for you.
+- **Today's shift** — one click runs all three jobs of a company. Each finished
+  draft lands on the desk with an **Approve** or **Send back** button, so the
+  agent does the work and the owner keeps the decision.
 - **Directory** — every company in the building, searchable by name, industry
   or floor.
+
+The tower, the directory, the rentable offices and the agent-run daily work
+follow [Quest #17999](https://github.com/pollinations/pollinations/issues/17999).
 
 ## Agents
 
@@ -53,7 +59,10 @@ and every agent turn is paid from their own balance.
 ## Floors you rent
 
 Rented floors are stored in `localStorage` under `pollen-towers:v1` — the
-building is yours, not a shared database. The seed tenants ship in
+building is yours, not a shared database. Conversations (`pollen-towers:threads:v1`)
+and finished jobs with their decisions (`pollen-towers:jobs:v1`) survive a
+reload too; pending replies are dropped on restore. Storage is best-effort: a
+full or blocked store never stops the agents. The seed tenants ship in
 `src/tower.js`; add one there and it appears for every visitor.
 
 ## Run it locally
@@ -74,3 +83,7 @@ car that animates to the selected floor.
 ## License
 
 MIT
+
+## Status
+
+**under review** – Maintainer‑Approval wird erwartet.

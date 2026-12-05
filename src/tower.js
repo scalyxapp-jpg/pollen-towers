@@ -138,6 +138,114 @@ export function saveLocalFloors(floors) {
 	localStorage.setItem(STORAGE_KEY, JSON.stringify(floors));
 }
 
+/* Saved work: conversations and the finished jobs waiting for a decision.
+ * Both are best-effort — a full or blocked storage must not break the app. */
+
+const THREADS_KEY = "pollen-towers:threads:v1";
+const JOBS_KEY = "pollen-towers:jobs:v1";
+const MAX_TURNS = 12;
+const MAX_JOBS = 6;
+
+function isTurn(turn) {
+	return (
+		turn &&
+		!turn.pending &&
+		(turn.role === "user" || turn.role === "assistant") &&
+		typeof turn.content === "string" &&
+		turn.content.length > 0
+	);
+}
+
+function cleanTurns(turns) {
+	if (!Array.isArray(turns)) return [];
+	return turns
+		.filter(isTurn)
+		.slice(-MAX_TURNS)
+		.map(({ role, content }) => ({ role, content }));
+}
+
+function isJob(job) {
+	return (
+		job &&
+		typeof job.task === "string" &&
+		typeof job.result === "string" &&
+		["running", "done", "error"].includes(job.state)
+	);
+}
+
+function cleanJobs(list) {
+	if (!Array.isArray(list)) return [];
+	return list
+		.filter(isJob)
+		.slice(0, MAX_JOBS)
+		.map((job) => ({
+			task: job.task,
+			result:
+				job.state === "running"
+					? "Interrupted by a reload — run the shift again."
+					: job.result,
+			state: job.state === "running" ? "error" : job.state,
+			decision:
+				job.decision === "approved" || job.decision === "returned"
+					? job.decision
+					: null,
+		}));
+}
+
+/** Conversations by company id, with in-flight placeholders removed. */
+export function loadThreads() {
+	try {
+		const parsed = JSON.parse(localStorage.getItem(THREADS_KEY) || "null");
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+			return new Map();
+		const threads = new Map();
+		for (const [id, turns] of Object.entries(parsed)) {
+			const clean = cleanTurns(turns);
+			if (clean.length) threads.set(id, clean);
+		}
+		return threads;
+	} catch {
+		return new Map();
+	}
+}
+
+export function saveThreads(threads) {
+	try {
+		const plain = {};
+		for (const [id, turns] of threads) plain[id] = cleanTurns(turns);
+		localStorage.setItem(THREADS_KEY, JSON.stringify(plain));
+	} catch {
+		/* Keep the in-memory copies; storage is optional. */
+	}
+}
+
+/** Finished jobs by company id, oldest after the newest six. */
+export function loadJobs() {
+	try {
+		const parsed = JSON.parse(localStorage.getItem(JOBS_KEY) || "null");
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+			return new Map();
+		const jobs = new Map();
+		for (const [id, list] of Object.entries(parsed)) {
+			const clean = cleanJobs(list);
+			if (clean.length) jobs.set(id, clean);
+		}
+		return jobs;
+	} catch {
+		return new Map();
+	}
+}
+
+export function saveJobs(jobs) {
+	try {
+		const plain = {};
+		for (const [id, list] of jobs) plain[id] = cleanJobs(list);
+		localStorage.setItem(JOBS_KEY, JSON.stringify(plain));
+	} catch {
+		/* Keep the in-memory copies; storage is optional. */
+	}
+}
+
 /** Seed tenants plus the reader's own, highest floor first. */
 export function allFloors(local) {
 	return [...SEED, ...local].sort((a, b) => b.floor - a.floor);

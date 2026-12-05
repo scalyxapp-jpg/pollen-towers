@@ -2,14 +2,23 @@ import {
 	allFloors,
 	agentDefinition,
 	FLOORS,
+	loadJobs,
 	loadLocalFloors,
+	loadThreads,
 	nextFreeFloor,
+	saveJobs,
 	saveLocalFloors,
+	saveThreads,
 	slugify,
 } from "./tower.js";
 import { fetchBalance, inventCompany, talkToAgent } from "./api.js";
 
 const FLOOR_PITCH = 36;
+
+const SHIFT_PROMPT =
+	"Do today's job now. Deliver the finished work in plain text — the draft, the answer, the list, whatever the job asks for. " +
+	"Do not just describe what you would do. If part of it needs information you do not have, finish the part you can and name exactly what you need from the owner in one final line starting 'Decision:'. " +
+	"Keep it under 250 words.";
 
 const ui = {
 	connect: document.querySelector("polli-connect"),
@@ -24,6 +33,8 @@ const ui = {
 	officeAgent: document.querySelector("#office-agent"),
 	officeRole: document.querySelector("#office-role"),
 	officeTasks: document.querySelector("#office-tasks"),
+	runShift: document.querySelector("#run-shift"),
+	jobs: document.querySelector("#jobs"),
 	thread: document.querySelector("#thread"),
 	askForm: document.querySelector("#ask-form"),
 	askInput: document.querySelector("#ask-input"),
@@ -56,7 +67,8 @@ const state = {
 	key: devKey || null,
 	local: loadLocalFloors(),
 	selected: null,
-	threads: new Map(),
+	threads: loadThreads(),
+	jobs: loadJobs(),
 	busy: false,
 	lastLease: null,
 };
@@ -193,6 +205,7 @@ function renderOffice(company) {
 	}
 
 	renderThread(company);
+	renderJobs(company);
 	ui.officeStatus.textContent = "";
 }
 
@@ -230,6 +243,106 @@ function turnNode({ role, content, pending }) {
 	return node;
 }
 
+function renderJobs(company) {
+	const jobs = state.jobs.get(company.id) ?? [];
+	ui.jobs.replaceChildren();
+	if (jobs.length === 0) {
+		const empty = document.createElement("p");
+		empty.className = "muted";
+		empty.textContent =
+			"No finished work yet. Run today's shift to put three jobs on the desk.";
+		ui.jobs.append(empty);
+		return;
+	}
+
+	for (const job of jobs) {
+		const card = document.createElement("article");
+		card.className = "job";
+		const task = document.createElement("h3");
+		task.className = "job-task";
+		task.textContent = job.task;
+		const result = document.createElement("p");
+		result.className = "job-result";
+		result.textContent = job.result || "Working…";
+		card.append(task, result);
+
+		if (job.state === "done") {
+			const actions = document.createElement("div");
+			actions.className = "job-actions";
+			for (const [decision, label] of [
+				["approved", "Approve"],
+				["returned", "Send back"],
+			]) {
+				const button = document.createElement("button");
+				button.type = "button";
+				button.className =
+					"small" + (job.decision === decision ? " decision-on" : "");
+				button.textContent = label;
+				button.setAttribute("aria-pressed", String(job.decision === decision));
+				button.addEventListener("click", () => {
+					job.decision = job.decision === decision ? null : decision;
+					saveJobs(state.jobs);
+					renderJobs(company);
+				});
+				actions.append(button);
+			}
+			card.append(actions);
+		}
+		ui.jobs.append(card);
+	}
+}
+
+/** The three tasks become finished work; the owner keeps the decision. */
+async function runShift() {
+	const company = companyById(state.selected);
+	if (!company || state.busy) return;
+	if (!state.key) {
+		ui.officeStatus.textContent =
+			"Connect first — a shift spends your own Pollen.";
+		ui.officeStatus.classList.add("error");
+		return;
+	}
+
+	state.busy = true;
+	ui.runShift.disabled = true;
+	ui.officeStatus.classList.remove("error");
+	const jobs = state.jobs.get(company.id) ?? [];
+	state.jobs.set(company.id, jobs);
+
+	for (const task of company.tasks) {
+		const job = { task, result: "", state: "running", decision: null };
+		jobs.unshift(job);
+		if (jobs.length > 6) jobs.length = 6;
+		renderJobs(company);
+		ui.officeStatus.textContent = `${company.agentName} is working on: ${task}`;
+
+		try {
+			const reply = await talkToAgent({
+				apiKey: state.key,
+				company,
+				history: [],
+				message: `${SHIFT_PROMPT}\n\nJob: ${task}`,
+			});
+			job.result = plain(reply);
+			job.state = "done";
+		} catch (error) {
+			job.result = error.message;
+			job.state = "error";
+		}
+		saveJobs(state.jobs);
+		renderJobs(company);
+	}
+
+	ui.officeStatus.textContent =
+		"Finished work is on the desk. Approve it or send it back.";
+	state.busy = false;
+	ui.runShift.disabled = false;
+}
+
+ui.runShift?.addEventListener("click", () => {
+	void runShift();
+});
+
 async function send(message) {
 	const company = companyById(state.selected);
 	if (!company || state.busy) return;
@@ -251,6 +364,7 @@ async function send(message) {
 	history.push({ role: "user", content: text });
 	const pending = { role: "assistant", content: "…", pending: true };
 	state.threads.set(company.id, [...history, pending]);
+	saveThreads(state.threads);
 	renderThread(company);
 	ui.askInput.value = "";
 
@@ -263,10 +377,12 @@ async function send(message) {
 		});
 		history.push({ role: "assistant", content: plain(reply) });
 		state.threads.set(company.id, history);
+		saveThreads(state.threads);
 		ui.officeStatus.textContent = "";
 	} catch (error) {
 		history.pop();
 		state.threads.set(company.id, history);
+		saveThreads(state.threads);
 		ui.officeStatus.textContent = error.message;
 		ui.officeStatus.classList.add("error");
 	} finally {
